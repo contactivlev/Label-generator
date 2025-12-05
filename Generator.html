@@ -1,0 +1,401 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Dynamic Shipping Label Generator</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800;900&display=swap" rel="stylesheet">
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #f3f4f6;
+        }
+
+        /* * Crucial styles for printing accuracy:
+         * 1. Ensure colors/backgrounds print (especially important for production/real-world labels).
+         * 2. Define the fixed size and ratio for the label itself.
+         */
+        .label-container {
+            width: 100%;
+            max-width: 800px;
+            aspect-ratio: 1.6/1; /* Approx standard label ratio */
+            box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.1), 0 4px 6px -2px rgba(0, 0, 0, 0.05);
+        }
+
+        /* html2pdf.js requires this class for page breaks */
+        .html2pdf__page-break {
+            height: 0;
+            margin: 0;
+            padding: 0;
+        }
+
+        @media print {
+            body {
+                margin: 0;
+                padding: 0;
+                background-color: white !important;
+            }
+            .no-print {
+                display: none !important;
+            }
+            .label-container {
+                box-shadow: none !important;
+                /* Optional: Adjust size for physical print if needed, e.g., to match thermal printer size */
+                width: 7.8in;
+                height: 4.875in; 
+                max-width: none;
+            }
+        }
+
+        /* Utility for Date Display */
+        .date-display::before {
+            content: attr(data-date-formatted);
+        }
+    </style>
+</head>
+<body class="min-h-screen flex flex-col items-center p-8 space-y-8">
+
+    <!-- Control Panel (No Print) -->
+    <div class="no-print w-full max-w-4xl bg-white p-6 rounded-xl shadow-2xl border border-gray-200">
+        <h1 class="text-3xl font-bold mb-6 text-gray-800 border-b pb-2">Label Input & Controls</h1>
+        
+        <div class="grid grid-cols-1 md:grid-cols-2 lg:col-span-3 gap-6 mb-6">
+            <!-- Tracking Number -->
+            <div>
+                <label for="input-tracking" class="block text-sm font-medium text-gray-700">Tracking Number</label>
+                <input type="text" id="input-tracking" value="DNN-004812-2025"
+                    class="mt-1 block w-full rounded-lg border-gray-300 shadow-sm focus:border-indigo-500 focus:ring-indigo-500 p-3 border">
+            </div>
+            <!-- Current Box - This is now only for preview purposes -->
+            <div>
+                <label for="input-current-box" class="block text-sm font-medium text-gray-700">Current Box Number (Preview)</label>
+                <input type="number" id="input-current-box" value="2" min="1"
+                    class="mt-1 block w-full rounded-lg border-gray-300 shadow-sm focus:border-indigo-500 focus:ring-indigo-500 p-3 border">
+            </div>
+            <!-- Total Boxes - This dictates the PDF batch size -->
+            <div>
+                <label for="input-total-boxes" class="block text-sm font-medium text-gray-700">Total Boxes in Shipment (N)</label>
+                <input type="number" id="input-total-boxes" value="5" min="1"
+                    class="mt-1 block w-full rounded-lg border-gray-300 shadow-sm focus:border-indigo-500 focus:ring-indigo-500 p-3 border">
+            </div>
+            <!-- Customer -->
+            <div class="md:col-span-2">
+                <label for="input-customer" class="block text-sm font-medium text-gray-700">Customer</label>
+                <input type="text" id="input-customer" value="ABC Electronics Ltd."
+                    class="mt-1 block w-full rounded-lg border-gray-300 shadow-sm focus:border-indigo-500 focus:ring-indigo-500 p-3 border">
+            </div>
+            <!-- Destination -->
+            <div>
+                <label for="input-destination" class="block text-sm font-medium text-gray-700">Destination (City, Country)</label>
+                <input type="text" id="input-destination" value="Istanbul, TR"
+                    class="mt-1 block w-full rounded-lg border-gray-300 shadow-sm focus:border-indigo-500 focus:ring-indigo-500 p-3 border">
+            </div>
+            <!-- Origin -->
+            <div>
+                <label for="input-origin" class="block text-sm font-medium text-gray-700">Origin Location</label>
+                <input type="text" id="input-origin" value="Dannie.cc Hong Kong"
+                    class="mt-1 block w-full rounded-lg border-gray-300 shadow-sm focus:border-indigo-500 focus:ring-indigo-500 p-3 border">
+            </div>
+            <!-- Pack Date -->
+            <div>
+                <label for="input-pack-date" class="block text-sm font-medium text-gray-700">Pack Date</label>
+                <input type="date" id="input-pack-date" value="2025-11-05"
+                    class="mt-1 block w-full rounded-lg border-gray-300 shadow-sm focus:border-indigo-500 focus:ring-indigo-500 p-3 border">
+            </div>
+            <!-- Contents -->
+            <div class="lg:col-span-3">
+                <label for="input-contents" class="block text-sm font-medium text-gray-700">Contents / Description</label>
+                <input type="text" id="input-contents" value="PCB 3-layer FR-4, 250 pcs"
+                    class="mt-1 block w-full rounded-lg border-gray-300 shadow-sm focus:border-indigo-500 focus:ring-indigo-500 p-3 border">
+            </div>
+        </div>
+
+        <!-- PDF Button -->
+        <button id="btn-generate-pdf"
+            class="w-full bg-indigo-600 hover:bg-indigo-700 text-white font-semibold py-3 px-6 rounded-lg shadow-lg transition duration-150 ease-in-out transform hover:scale-[1.01]">
+            <span id="pdf-button-text">Generate Shipping Label PDF Batch</span>
+        </button>
+    </div>
+
+    <!-- Label Preview TEMPLATE (Visible for single preview) -->
+    <div id="label-preview-template" class="label-container bg-white p-8 sm:p-12 mx-auto flex flex-col justify-between relative shadow-lg">
+        
+        <!-- Header Section -->
+        <div class="flex justify-between items-end mb-6">
+            <!-- Logo (Embedded SVG) -->
+            <div class="w-[27.3rem]">
+                <svg id="Layer_1" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240.3 32.9" class="w-full h-auto fill-black">
+                    <path d="M77.9,9.5c2.5,0,4.9,1.2,6.3,3V3.4s4.9,0,4.9,0v25.5s-4.9,0-4.9,0v-2.8c-1.1,1.7-3.3,3.1-6.3,3.1-4.8,0-8.7-3.9-8.7-9.9,0-6,3.9-9.8,8.7-9.8h0ZM79.2,13.7c-2.6,0-5,1.9-5,5.5,0,3.6,2.5,5.7,5,5.7,2.6,0,5.1-2,5.1-5.6,0-3.6-2.4-5.6-5.1-5.6h0ZM101.2,9.5c3.1,0,5.2,1.5,6.3,3v-2.7s4.8,0,4.8,0v19.1s-4.8,0-4.8,0v-2.8c-1.1,1.6-3.3,3.1-6.3,3.1-4.8,0-8.7-3.9-8.7-9.9,0-6,3.9-9.8,8.7-9.8h0ZM102.5,13.7c-2.6,0-5,1.9-5,5.5,0,3.6,2.5,5.7,5,5.7,2.6,0,5.1-2,5.1-5.6,0-3.6-2.4-5.6-5.1-5.6h0ZM130.5,18.3c0-3.1-1.7-4.7-4.2-4.7-2.6,0-4.3,1.6-4.3,4.7v10.5s-4.8,0-4.8,0V9.8s4.8,0,4.8,0v2.4c1.2-1.6,3.3-2.6,5.8-2.6,4.4,0,7.6,2.9,7.6,8.1v11.2s-4.8,0-4.8,0v-10.5h0ZM153.2,18.3c0-3.1-1.7-4.7-4.2-4.7-2.6,0-4.3,1.6-4.3,4.7v10.5s-4.8,0-4.8,0V9.8s4.8,0,4.8,0v2.4c1.2-1.6,3.3-2.6,5.8-2.6,4.4,0,7.6,2.9,7.6,8.1v11.2s-4.8,0-4.8,0v-10.5h0ZM162.1,4.7c0-1.6,1.2-2.8,3-2.8,1.7,0,3,1.2,3,2.8,0,1.6-1.3,2.8-3,2.8-1.7,0-3-1.2-3-2.8h0ZM162.6,9.8h4.8s0,19.1,0,19.1h-4.8s0-19.1,0-19.1ZM180.5,29.2c-5.5,0-9.6-3.9-9.6-9.9,0-6,3.9-9.9,9.6-9.9,5.7,0,9.4,3.8,9.4,9.4,0,5.7,0,1.2-.1,1.9h-14c.3,2.8,2.2,4.4,4.6,4.4,2.4,0,3.2-1,3.8-2.3h5.2c-1,3.5-4.2,6.3-8.9,6.3h0q0,0,0,0ZM175.9,17.6h9c0-2.5-2-4.1-4.5-4.1-2.5,0-4.1,1.5-4.5,4.1h0ZM195.6,29.1c-1.7,0-3-1.2-3-2.8,0-1.6,1.2-2.8,3-2.8,1.7,0,2.9,1.2,2.9,2.8s-1.2,2.8-2.9,2.8ZM210.6,9.5c4.8,0,8,2.5,9,6.7h-5.2c-.6-1.6-1.8-2.6-3.8-2.6-2,0-4.5,2-4.5,5.7,0,3.7,1.8,5.7,4.5,5.7,2.7,0,3.2-.9,3.8-2.6h5.2c-1,4.1-4.2,6.7-9,6.7s-9.4-3.9-9.4-9.9c0-6,3.9-9.9,9.4-9.9h0ZM231.3,9.5c4.8,0,8,2.5,9,6.7h-5.2c-.6-1.6-1.8-2.6-3.8-2.6-2,0-4.5,2-4.5,5.7s1.8,5.7,4.5,5.7c2.7,0,3.2-.9,3.8-2.6h5.2c-1,4.1-4.2,6.7-9,6.7-4.8,0-9.4-3.9-9.4-9.9s3.9-9.9,9.4-9.9h0Z"/>
+                    <path d="M41.3,32.9c-.7,0-1.4-.3-2-.8-1.1-1.1-1.1-2.9,0-3.9l9.1-9.1c1.1-1.1,2.9-1.1,3.9,0,1.1,1.1,1.1,2.9,0,3.9l-9.1,9.1c-.6.6-1.3.8-2,.8h0ZM28.5,32.9c-.7,0-1.4-.3-2-.8-1.1-1.1-1.1-2.9,0-3.9L53.8.8c1.1-1.1,2.9-1.1,3.9,0,1.1,1.1,1.1,2.9,0,3.9l-27.3,27.3c-.6.6-1.3.8-2,.8h0ZM15.6,32.9c-.7,0-1.4-.3-2-.8-1.1-1.1-1.1-2.9,0-3.9l9.1-9.1c1.1-1.1,2.9-1.1,3.9,0,1.1,1.1,1.1,2.9,0,3.9l-9.1,9.1c-.6.6-1.3.8-2,.8h0ZM2.8,32.9c-.7,0-1.4-.3-2-.8-1.1-1.1-1.1-2.9,0-3.9L19,9.9h0L28.2.8c1.1-1.1,2.9-1.1,3.9,0,1.1,1.1,1.1,2.9,0,3.9l-9.1,9.1h0L4.8,32.1c-.6.6-1.3.8-2,.8h0ZM33.9,14.7c-.7,0-1.4-.3-2-.8-1.1-1.1-1.1-2.9,0-3.9L41,.8c1.1-1.1,2.9-1.1,3.9,0,1.1,1.1,1.1,2.9,0,3.9l-9.1,9.1c-.6.6-1.3.8-2,.8h0ZM8.2,14.7c-.7,0-1.4-.3-2-.8-1.1-1.1-1.1-2.9,0-3.9L15.3.8c1.1-1.1,2.9-1.1,3.9,0,1.1,1.1,1.1,2.9,0,3.9l-9.1,9.1c-.6.6-1.3.8-2,.8h0Z"/>
+                </svg>
+            </div>
+            
+            <!-- Box Number -->
+            <div id="label-box-display" class="text-5xl font-semibold tracking-tight">
+                Box: 2/5
+            </div>
+        </div>
+
+        <!-- Thick Divider Line -->
+        <div class="w-full h-1.5 bg-black mb-12"></div>
+
+        <!-- Main Content Grid -->
+        <div class="flex justify-between items-end">
+            
+            <!-- Info Column -->
+            <div class="flex-1 pr-8">
+                <!-- Tracking Number -->
+                <h1 id="label-tracking-display" class="text-4xl font-bold tracking-tight mb-8">DNN-004812-2025</h1>
+                
+                <!-- Details -->
+                <div class="space-y-0 text-lg">
+                    <div class="flex">
+                        <span class="font-bold min-w-[110px]">Customer:</span>
+                        <span id="label-customer-display">ABC Electronics Ltd.</span>
+                    </div>
+                    <div class="flex">
+                        <span class="font-bold min-w-[110px]">Destination:</span>
+                        <span id="label-destination-display">Istanbul, TR</span>
+                    </div>
+                    <div class="flex">
+                        <span class="font-bold min-w-[110px]">Origin:</span>
+                        <span id="label-origin-display">Dannie.cc Hong Kong</span>
+                    </div>
+                    <div class="flex">
+                        <span class="font-bold min-w-[110px]">Pack date:</span>
+                        <!-- Date will be set via data attribute and displayed via CSS pseudo-element -->
+                        <span id="label-pack-date-display" class="date-display" data-date-formatted="05 Nov 2025"></span>
+                    </div>
+                    <div class="flex">
+                        <span class="font-bold min-w-[110px]">Contents:</span>
+                        <span id="label-contents-display">PCB 3-layer FR-4, 250 pcs</span>
+                    </div>
+                </div>
+            </div>
+
+            <!-- QR Code -->
+            <div class="shrink-0">
+                <img id="qr-code-img" 
+                    src="https://api.qrserver.com/v1/create-qr-code/?size=180x180&data=DNN-004812-2025" 
+                    alt="QR Code" 
+                    class="w-[180px] h-[180px]"
+                >
+                <!-- Fallback in case image fails to load -->
+                <div id="qr-fallback" class="hidden w-[180px] h-[180px] bg-black flex items-center justify-center text-white text-xs text-center p-2">
+                    QR Code: DNN-004812-2025
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- HIDDEN Container for Batch PDF Generation -->
+    <div id="pdf-generation-container" class="hidden">
+        <!-- Cloned labels will be inserted here with page breaks -->
+    </div>
+
+    <script>
+        document.addEventListener('DOMContentLoaded', () => {
+            const templateElement = document.getElementById('label-preview-template');
+            const dateDisplayElement = templateElement.querySelector('#label-pack-date-display');
+            const pdfButton = document.getElementById('btn-generate-pdf');
+            const generationContainer = document.getElementById('pdf-generation-container');
+
+            // Maps input IDs to their corresponding display element IDs
+            const fieldMap = {
+                'input-tracking': 'label-tracking-display',
+                'input-customer': 'label-customer-display',
+                'input-destination': 'label-destination-display',
+                'input-origin': 'label-origin-display',
+                'input-contents': 'label-contents-display',
+            };
+
+            const boxInputs = {
+                current: document.getElementById('input-current-box'),
+                total: document.getElementById('input-total-boxes')
+            };
+
+            const dateInput = document.getElementById('input-pack-date');
+            
+            const dateOptions = { day: '2-digit', month: 'short', year: 'numeric' };
+
+            // Function to format the date from YYYY-MM-DD to DD Mmm YYYY
+            const formatDate = (dateString) => {
+                if (!dateString) return '';
+                const date = new Date(dateString + 'T00:00:00'); // Add T00:00:00 to avoid timezone issues
+                return date.toLocaleDateString('en-GB', dateOptions);
+            };
+
+            // Main function to update the label preview
+            const updateLabel = () => {
+                // 1. Update text fields
+                for (const inputId in fieldMap) {
+                    const inputElement = document.getElementById(inputId);
+                    const displayElement = templateElement.querySelector(`#${fieldMap[inputId]}`);
+                    if (inputElement && displayElement) {
+                        displayElement.textContent = inputElement.value;
+                    }
+                }
+
+                // 2. Update Box Counter
+                const current = parseInt(boxInputs.current.value) || 1;
+                const total = parseInt(boxInputs.total.value) || 1;
+                const boxDisplay = templateElement.querySelector('#label-box-display');
+                if (boxDisplay) boxDisplay.textContent = `Box: ${current}/${total}`;
+
+                // 3. Update Pack Date
+                const formattedDate = formatDate(dateInput.value);
+                dateDisplayElement.setAttribute('data-date-formatted', formattedDate);
+
+                // 4. Update QR Code for preview
+                const trackingValue = document.getElementById('input-tracking').value;
+                const qrData = `${trackingValue}_${current}_of_${total}`;
+                const qrUrl = `https://api.qrserver.com/v1/create-qr-code/?size=180x180&data=${encodeURIComponent(qrData)}`;
+                
+                const qrImg = templateElement.querySelector('#qr-code-img');
+                const qrFallback = templateElement.querySelector('#qr-fallback');
+                
+                if (qrImg) {
+                    qrImg.src = qrUrl;
+                    qrImg.style.display = 'block';
+
+                    // Add runtime onerror handler for the preview element
+                    qrImg.onerror = function() {
+                        this.style.display = 'none';
+                        if (qrFallback) qrFallback.style.display = 'flex';
+                    };
+                }
+                if (qrFallback) qrFallback.textContent = `QR Code: ${qrData}`;
+            };
+
+            // Function to generate and download the PDF batch
+            const generatePDF = () => {
+                pdfButton.disabled = true;
+                document.getElementById('pdf-button-text').textContent = 'Preparing batch...';
+
+                const trackingValue = document.getElementById('input-tracking').value;
+                const totalBoxes = parseInt(document.getElementById('input-total-boxes').value) || 1;
+                const customerValue = document.getElementById('input-customer').value;
+                
+                // 1. Hide the visible template and clear the batch container
+                templateElement.classList.add('hidden');
+                generationContainer.innerHTML = '';
+                
+                // *** CRITICAL FIX: Make container visible for rendering ***
+                generationContainer.classList.remove('hidden');
+                
+                document.getElementById('pdf-button-text').textContent = `Building 1/${totalBoxes} labels...`;
+
+                // 2. Loop through all required labels (1 to N)
+                for (let i = 1; i <= totalBoxes; i++) {
+                    // Clone the original template
+                    const newLabel = templateElement.cloneNode(true);
+                    newLabel.id = `label-${i}`;
+                    // The 'hidden' class should now be managed by the parent container
+                    newLabel.classList.remove('hidden', 'mx-auto', 'shadow-lg'); 
+                    newLabel.classList.add('mb-4'); 
+
+                    // Update dynamic content for the current box (i / totalBoxes)
+                    
+                    // Box Counter
+                    const boxDisplay = newLabel.querySelector('#label-box-display');
+                    if (boxDisplay) boxDisplay.textContent = `Box: ${i}/${totalBoxes}`;
+
+                    // QR Code (Unique per box in the batch)
+                    const qrData = `${trackingValue}_${i}_of_${totalBoxes}`;
+                    const qrUrl = `https://api.qrserver.com/v1/create-qr-code/?size=180x180&data=${encodeURIComponent(qrData)}`;
+                    
+                    const qrImg = newLabel.querySelector('#qr-code-img');
+                    const qrFallback = newLabel.querySelector('#qr-fallback');
+
+                    if (qrImg) {
+                        // Crucial: Set unique src and handle error for the cloned image
+                        qrImg.src = qrUrl;
+                        qrImg.onerror = function() { 
+                            this.style.display = 'none';
+                            const fallback = newLabel.querySelector('#qr-fallback');
+                            if (fallback) fallback.style.display = 'flex';
+                        };
+                        qrImg.style.display = 'block'; // Reset display in case template was in error state
+                    }
+                    if (qrFallback) {
+                        qrFallback.textContent = `QR Code: ${qrData}`;
+                        qrFallback.style.display = 'none'; // Reset display in case template was in error state
+                    }
+                    
+                    // Append the label to the batch container
+                    generationContainer.appendChild(newLabel);
+
+                    // Insert page break element if it's not the last label
+                    if (i < totalBoxes) {
+                        const pageBreak = document.createElement('div');
+                        pageBreak.className = 'html2pdf__page-break';
+                        generationContainer.appendChild(pageBreak);
+                    }
+                    
+                    document.getElementById('pdf-button-text').textContent = `Building ${i}/${totalBoxes} labels...`;
+                }
+                
+                // 3. PDF Generation configuration
+                const elementWidth = 800;
+                const elementHeight = elementWidth / 1.6;
+
+                const opt = {
+                    margin: 0,
+                    filename: `Shipment_Labels_${customerValue}_${trackingValue}_Batch.pdf`,
+                    image: { type: 'jpeg', quality: 0.98 },
+                    html2canvas: { 
+                        scale: 3, 
+                        logging: false, 
+                        useCORS: true, 
+                        width: elementWidth, 
+                        height: elementHeight 
+                    },
+                    jsPDF: { unit: 'in', format: [8.5, 5.5], orientation: 'landscape' } 
+                };
+
+                document.getElementById('pdf-button-text').textContent = 'Finalizing PDF...';
+                
+                // Add a small delay to ensure all dynamically generated QR codes load/repaint before capture
+                setTimeout(() => {
+                    html2pdf().set(opt).from(generationContainer).save().then(() => {
+                        // 4. Cleanup and restore
+                        generationContainer.innerHTML = '';
+                        
+                        // *** CRITICAL FIX: Hide container after rendering ***
+                        generationContainer.classList.add('hidden');
+                        
+                        templateElement.classList.remove('hidden');
+                        pdfButton.disabled = false;
+                        document.getElementById('pdf-button-text').textContent = 'Generate Shipping Label PDF Batch';
+                        updateLabel(); // Restore QR code in preview
+                    }).catch(error => {
+                        console.error('PDF generation failed:', error);
+                        generationContainer.innerHTML = '';
+                        
+                        // *** CRITICAL FIX: Hide container on error too ***
+                        generationContainer.classList.add('hidden');
+                        
+                        templateElement.classList.remove('hidden');
+                        pdfButton.disabled = false;
+                        document.getElementById('pdf-button-text').textContent = 'Generate Shipping Label PDF Batch (Error)';
+                        updateLabel(); // Restore QR code in preview
+                    });
+                }, 500); 
+            };
+
+            // Attach event listeners to all inputs
+            document.querySelectorAll('input').forEach(input => {
+                input.addEventListener('input', updateLabel);
+            });
+            
+            // Attach PDF generation listener
+            pdfButton.addEventListener('click', generatePDF);
+
+            // Initial call to populate the label on load
+            updateLabel();
+        });
+    </script>
+</body>
+</html>
